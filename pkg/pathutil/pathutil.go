@@ -3,11 +3,15 @@ package pathutil
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 )
+
+// Windows drive-letter prefix (e.g. C:\ or C:/ or C:).
+var windowsDrivePrefixRegex = regexp.MustCompile(`^[a-zA-Z]:`)
 
 // RFC 1123 DNS subdomain format: lowercase alphanumeric, hyphens, and dots.
 var dnsSubdomainRegex = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
@@ -103,8 +107,19 @@ func SafeJoin(baseDir, elem string) (string, error) {
 		return "", fmt.Errorf("path element cannot be empty")
 	}
 
-	cleanElem := filepath.Clean(elem)
-	if filepath.IsAbs(cleanElem) || filepath.VolumeName(cleanElem) != "" || strings.HasPrefix(cleanElem, `\`) || strings.HasPrefix(cleanElem, `/`) {
+	// Reject Windows drive-letter prefixes (e.g. C:\...) and absolute paths on all OSes.
+	if windowsDrivePrefixRegex.MatchString(elem) || strings.HasPrefix(elem, `\`) || strings.HasPrefix(elem, `/`) {
+		return "", fmt.Errorf("path element must be relative: %s", elem)
+	}
+
+	// Normalize separators so Windows-style traversal (e.g. ..\escape) is caught on Linux too.
+	normalized := path.Clean(strings.ReplaceAll(elem, `\`, `/`))
+	if path.IsAbs(normalized) || normalized == ".." || strings.HasPrefix(normalized, "../") {
+		return "", fmt.Errorf("path traversal attempt detected: element '%s' escapes base directory '%s'", elem, baseDir)
+	}
+
+	cleanElem := filepath.FromSlash(normalized)
+	if filepath.IsAbs(cleanElem) || filepath.VolumeName(cleanElem) != "" {
 		return "", fmt.Errorf("path element must be relative: %s", elem)
 	}
 
